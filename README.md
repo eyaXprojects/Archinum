@@ -10,6 +10,8 @@ QML shells, and heavyweight display managers in the core desktop layer. The
 result is a small Wayland desktop built from native C, C++, Rust, and POSIX
 shell components.
 
+$\color{red}{\text{Archinum is still in a WIP state, Expect bugs while doing certain features.}}$
+
 ```
             _              _     _
    __ _ _ __| |_ __ _  ___| |__ (_)_ __  _   _ _ __ ___
