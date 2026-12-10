@@ -1,6 +1,6 @@
 # Archinum
 
-$\color{red}{\text{> **Work in Progress:** Archinum is under active development. Core features work, though you may run into occasional bugs while using or testing certain parts of the system.}}$
+> **Work in Progress:** Archinum is under active development. Core features work, though you may run into occasional bugs while using or testing certain parts of the system.
 
 **Archinum** is an opinionated, ultra-fast, developer-focused Arch Linux desktop,
 bare-metal installer, and bootable Live ISO. It is built for people who want a
@@ -11,8 +11,6 @@ Archinum is inspired by Omarchy, but it deliberately avoids Electron, Flutter,
 QML shells, and heavyweight display managers in the core desktop layer. The
 result is a small Wayland desktop built from native C, C++, Rust, and POSIX
 shell components.
-
-$\color{red}{\text{Archinum is still in a WIP state, Expect bugs while doing certain features.}}$
 
 ```
             _              _     _
