@@ -1,5 +1,7 @@
 # Archinum
 
+$\color{red}{\text{> **Work in Progress:** Archinum is under active development. Core features work, though you may run into occasional bugs while using or testing certain parts of the system.}}$
+
 **Archinum** is an opinionated, ultra-fast, developer-focused Arch Linux desktop,
 bare-metal installer, and bootable Live ISO. It is built for people who want a
 clean, modular system that stays fast on real hardware — including a 2011-era
