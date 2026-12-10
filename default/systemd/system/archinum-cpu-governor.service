@@ -1,0 +1,14 @@
+[Unit]
+Description=Archinum CPU governor (schedutil)
+Documentation=file:///usr/local/lib/archinum/cpu-governor.sh
+ConditionPathExists=/sys/devices/system/cpu/cpufreq
+After=local-fs.target power-profiles-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/archinum/cpu-governor.sh
+RemainAfterExit=yes
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

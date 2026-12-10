@@ -1,0 +1,115 @@
+/* Archinum Waybar palette: archinum-carbon
+ * Loaded by ~/.config/waybar/style.css. Theme switches replace this file and
+ * Waybar reloads on SIGUSR2.
+ */
+
+* {
+    font-family: "JetBrainsMono Nerd Font", "DejaVu Sans", sans-serif;
+    font-size: 12px;
+    font-weight: 500;
+    min-height: 0;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    margin: 0;
+}
+
+window#waybar {
+    background-color: #0e1116;
+    color: #d7dde8;
+    border-bottom: 1px solid #30363d;
+}
+
+#custom-menu {
+    color: #0e1116;
+    background-color: #5cc8ff;
+    font-weight: 700;
+    padding: 0 12px;
+    margin: 3px 6px 3px 4px;
+    border-radius: 4px;
+}
+
+#workspaces {
+    padding: 0 2px;
+}
+
+#workspaces button {
+    color: #6e7681;
+    background-color: transparent;
+    padding: 0 8px;
+    margin: 3px 1px;
+    border-radius: 4px;
+}
+
+#workspaces button:hover {
+    color: #5cc8ff;
+    background-color: #161b22;
+}
+
+#workspaces button.active {
+    color: #0e1116;
+    background-color: #5cc8ff;
+    font-weight: 700;
+}
+
+#workspaces button.urgent {
+    color: #0e1116;
+    background-color: #ff7b72;
+}
+
+#window {
+    color: #6e7681;
+    padding: 0 12px;
+}
+
+#clock {
+    color: #5cc8ff;
+    font-weight: 700;
+    padding: 0 14px;
+}
+
+#tray,
+#pulseaudio,
+#network,
+#cpu,
+#memory,
+#temperature,
+#backlight,
+#battery {
+    padding: 0 9px;
+    color: #d7dde8;
+}
+
+#cpu { color: #7ee787; }
+#memory { color: #e3b341; }
+#temperature { color: #ffa657; }
+#temperature.critical { color: #ff7b72; }
+#network.disconnected { color: #ff7b72; }
+#pulseaudio.muted { color: #6e7681; }
+#battery.warning { color: #e3b341; }
+#battery.critical { color: #ff7b72; }
+#battery.charging { color: #7ee787; }
+
+#tray {
+    padding: 0 8px;
+}
+
+#tray > .passive {
+    -gtk-icon-effect: dim;
+}
+
+#tray > .needs-attention {
+    -gtk-icon-effect: highlight;
+    background-color: #ff7b72;
+}
+
+tooltip {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+}
+
+tooltip label {
+    color: #d7dde8;
+    padding: 4px;
+}

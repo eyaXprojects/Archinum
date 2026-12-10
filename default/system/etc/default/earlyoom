@@ -1,0 +1,5 @@
+# Archinum earlyoom policy.
+#
+# Kill a runaway browser or compiler when both memory and swap are nearly
+# exhausted, but never sacrifice the compositor, terminal, editor, or PID 1.
+EARLYOOM_ARGS="-m 5 -s 5 --avoid '(^|/)(Hyprland|foot|nvim|systemd)$' --prefer '(^|/)(chromium|chrome|node)$'"

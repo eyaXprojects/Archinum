@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+#
+# Archinum Chromium wrapper.
+#
+# Chromium is the only browser in the base desktop. This wrapper enables
+# VA-API where the driver supports it, keeps caches bounded, and reduces the
+# renderer process count on 6 GB machines. It never changes the user's profile
+# or passes a sandbox-disabling flag.
+
+set -euo pipefail
+
+real_chromium="/usr/bin/chromium"
+if [[ ! -x ${real_chromium} ]]; then
+    printf 'archinum-chromium: %s is not installed\n' "${real_chromium}" >&2
+    exit 127
+fi
+
+mem_total_kb="$(awk '/MemTotal/ { print $2; exit }' /proc/meminfo)"
+[[ ${mem_total_kb} =~ ^[0-9]+$ ]] || mem_total_kb=0
+
+flags=(
+    --ozone-platform-hint=auto
+    "--enable-features=VaapiVideoDecoder,VaapiVideoEncoder,VaapiIgnoreDriverChecks,CanvasOopRasterization"
+    "--disable-features=UseChromeOSDirectVideoDecoder,Translate,MediaRouter"
+    --enable-zero-copy
+    --enable-gpu-rasterization
+    --enable-native-gpu-memory-buffers
+    --disk-cache-size=134217728
+    --media-cache-size=67108864
+    --no-first-run
+    --no-default-browser-check
+    --disable-background-networking
+    --disable-component-update
+    --disable-sync
+)
+
+# Chromium's per-renderer overhead is significant on a small machine. Keep the
+# browser usable with many tabs without allowing a runaway process count.
+if (( mem_total_kb > 0 && mem_total_kb < 8388608 )); then
+    flags+=(--renderer-process-limit=3 --process-per-site)
+fi
+
+# profile-sync-daemon expects the profile in ~/.config/chromium, which is the
+# default. Do not override --user-data-dir here.
+
+if [[ -n ${ARCHINUM_CHROMIUM_FLAGS:-} ]]; then
+    # Word splitting is intentional: this variable is a space-separated list of
+    # extra Chromium switches, never a shell command.
+    read -r -a extra_flags <<<"${ARCHINUM_CHROMIUM_FLAGS}"
+    flags+=("${extra_flags[@]}")
+fi
+
+if [[ ${ARCHINUM_CHROMIUM_DEBUG:-0} == 1 ]]; then
+    printf 'archinum-chromium: %s\n' "${flags[*]}" >&2
+fi
+
+exec "${real_chromium}" "${flags[@]}" "$@"

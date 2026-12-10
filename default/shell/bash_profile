@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Archinum login profile.
+#
+# tty1 is reserved for the graphical session. Every other tty, SSH login, and
+# ARCHINUM_NO_AUTOSTART=1 login remains a normal shell.
+
+if [[ -r ${HOME}/.bashrc ]]; then
+    # shellcheck source=/dev/null
+    . "${HOME}/.bashrc"
+fi
+
+if [[ -z ${WAYLAND_DISPLAY:-} && -z ${SSH_CONNECTION:-} && ${ARCHINUM_NO_AUTOSTART:-0} != 1 ]]; then
+    if [[ $(tty 2>/dev/null || true) == /dev/tty1 ]]; then
+        if command -v archinum-session >/dev/null 2>&1; then
+            exec archinum-session
+        elif [[ -x /usr/share/archinum/bin/archinum-session ]]; then
+            exec /usr/share/archinum/bin/archinum-session
+        fi
+    fi
+fi

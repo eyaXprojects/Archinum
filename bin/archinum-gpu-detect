@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+#
+# Archinum GPU detection and legacy safe-mode policy.
+#
+# Detection uses sysfs, lspci, DMI, and (when a graphical session exists)
+# glxinfo/eglinfo. The result is written twice:
+#
+#   ~/.config/archinum/gpu-safe.conf          shell-readable mode/reason
+#   ~/.config/archinum/generated/gpu-safe-hypr.lua
+#                                             managed Hyprland fragment
+#
+# Safe mode disables animations, rounding, shadows, blur, and hardware
+# cursors. It never changes the driver or forces a software renderer.
+
+set -euo pipefail
+
+SELF="$(readlink -f -- "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${SELF}")" && pwd)"
+if [[ -z ${ARCHINUM_DATA_DIR:-} ]]; then
+    if [[ -f ${SCRIPT_DIR}/../VERSION ]]; then
+        ARCHINUM_DATA_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+    else
+        ARCHINUM_DATA_DIR="/usr/share/archinum"
+    fi
+fi
+export ARCHINUM_DATA_DIR
+# shellcheck source=../install/lib.sh
+. "${ARCHINUM_DATA_DIR}/install/lib.sh"
+
+mode_flag=""
+check_only=0
+json_output=0
+quiet=0
+print_env=0
+
+while (($#)); do
+    case "$1" in
+        --force-safe) mode_flag="safe"; shift ;;
+        --force-hw|--force-hardware) mode_flag="hardware"; shift ;;
+        --reset) mode_flag="hardware"; shift ;;
+        --check) check_only=1; shift ;;
+        --json) json_output=1; shift ;;
+        --quiet) quiet=1; shift ;;
+        --env) print_env=1; shift ;;
+        -h|--help)
+            cat <<'EOF'
+Usage: archinum-gpu-detect [options]
+
+  (no options)     Detect and write the managed safe-mode files.
+  --check          Report the detected mode without writing anything.
+  --force-safe     Force legacy safe mode.
+  --force-hw       Force hardware mode.
+  --reset          Disable safe mode and rewrite the managed files.
+  --json           Print a JSON summary.
+  --env            Print shell exports for the session wrapper.
+  --quiet          Suppress the human-readable summary.
+
+Environment:
+  ARCHINUM_FORCE_GPU=safe|hardware   Explicit override.
+EOF
+            exit 0
+            ;;
+        *) archinum_die "unknown option: $1" ;;
+    esac
+done
+
+config_home="${XDG_CONFIG_HOME:-${HOME}/.config}"
+config_dir="${config_home}/archinum"
+conf_file="${config_dir}/gpu-safe.conf"
+fragment="${config_dir}/generated/gpu-safe-hypr.lua"
+
+lspci_text=""
+gpu_names=""
+renderer=""
+gl_version=""
+gl_major=0
+gl_minor=0
+bios_date=""
+bios_year=0
+mode="hardware"
+reason="hardware acceleration available"
+
+if command -v lspci >/dev/null 2>&1; then
+    lspci_text="$(lspci -nn 2>/dev/null | grep -Ei 'vga|3d|display' || true)"
+    gpu_names="$(printf '%s\n' "${lspci_text}" | sed 's/^[^:]*: //' | paste -sd ';' -)"
+fi
+if [[ -z ${gpu_names} ]]; then
+    local_uevent=""
+    for local_uevent in /sys/class/drm/card*/device/uevent; do
+        [[ -r ${local_uevent} ]] || continue
+        gpu_names+="$(grep -E '^(DRIVER|PCI_ID)=' "${local_uevent}" | paste -sd ' ' -)"
+        gpu_names+=";"
+    done
+fi
+[[ -n ${gpu_names} ]] || gpu_names="unknown GPU"
+
+if [[ -r /sys/class/dmi/id/bios_date ]]; then
+    bios_date="$(cat /sys/class/dmi/id/bios_date)"
+    bios_year="${bios_date%%-*}"
+    [[ ${bios_year} =~ ^[0-9]+$ ]] || bios_year=0
+fi
+
+read_gl() {
+    local output=""
+    if command -v glxinfo >/dev/null 2>&1 && [[ -n ${DISPLAY:-} ]]; then
+        output="$(glxinfo -B 2>/dev/null || true)"
+    fi
+    if [[ -z ${output} ]] && command -v eglinfo >/dev/null 2>&1; then
+        output="$(eglinfo -B 2>/dev/null || true)"
+    fi
+    if [[ -z ${output} ]]; then
+        return 0
+    fi
+    renderer="$(printf '%s\n' "${output}" | sed -n 's/^OpenGL renderer string: //p' | head -n 1)"
+    if [[ -z ${renderer} ]]; then
+        renderer="$(printf '%s\n' "${output}" | sed -n 's/^ *OpenGL renderer string: //p' | head -n 1)"
+    fi
+    gl_version="$(printf '%s\n' "${output}" | sed -n 's/^OpenGL core profile version string: //p' | head -n 1)"
+    if [[ -z ${gl_version} ]]; then
+        gl_version="$(printf '%s\n' "${output}" | sed -n 's/^OpenGL version string: //p' | head -n 1)"
+    fi
+    if [[ ${gl_version} =~ ^([0-9]+)\.([0-9]+) ]]; then
+        gl_major="${BASH_REMATCH[1]}"
+        gl_minor="${BASH_REMATCH[2]}"
+    fi
+}
+
+read_gl
+
+# Explicit precedence: command line, environment, then automatic detection.
+if [[ -n ${mode_flag} ]]; then
+    mode="${mode_flag}"
+    reason="forced on the command line"
+elif [[ -n ${ARCHINUM_FORCE_GPU:-} ]]; then
+    case ${ARCHINUM_FORCE_GPU} in
+        safe) mode="safe"; reason="ARCHINUM_FORCE_GPU=safe" ;;
+        hardware|hw) mode="hardware"; reason="ARCHINUM_FORCE_GPU=hardware" ;;
+        *) archinum_warn "ignoring invalid ARCHINUM_FORCE_GPU=${ARCHINUM_FORCE_GPU}" ;;
+    esac
+fi
+
+if [[ -z ${mode_flag} && -z ${ARCHINUM_FORCE_GPU:-} ]]; then
+    case ${renderer} in
+        *llvmpipe*|*softpipe*|*swrast*)
+            mode="safe"
+            reason="software renderer: ${renderer}"
+            ;;
+    esac
+    if [[ ${mode} == "hardware" && ${gl_major} -gt 0 ]]; then
+        if (( gl_major < 3 || (gl_major == 3 && gl_minor < 3) )); then
+            mode="safe"
+            reason="OpenGL ${gl_major}.${gl_minor} is below the 3.3 baseline"
+        fi
+    fi
+    if [[ ${mode} == "hardware" && -z ${renderer} && ${bios_year} -gt 0 && ${bios_year} -lt 2013 ]]; then
+        mode="safe"
+        reason="pre-2013 platform and no usable OpenGL information"
+    fi
+fi
+
+linux_fragment_safe='-- Managed by archinum-gpu-detect. Do not edit.
+-- Legacy GPU safe mode: minimal compositor effects for old drivers.
+
+hl.config({
+    animations = { enabled = false },
+    decoration = {
+        rounding = 0,
+        shadow = { enabled = false },
+        blur = { enabled = false },
+    },
+    cursor = {
+        no_hardware_cursors = true,
+        inactive_timeout = 0,
+    },
+    debug = {
+        vfr = true,
+    },
+    misc = {
+        animate_manual_resizes = false,
+        animate_mouse_windowdragging = false,
+        enable_swallow = false,
+    },
+})
+'
+
+linux_fragment_hardware='-- Managed by archinum-gpu-detect. Do not edit.
+-- Safe mode is disabled; the compositor uses its normal accelerated path.
+'
+
+if (( print_env )); then
+    if [[ ${mode} == "safe" ]]; then
+        printf 'export WLR_NO_HARDWARE_CURSORS=1\n'
+        printf 'export ARCHINUM_GPU_MODE=safe\n'
+    else
+        printf 'export ARCHINUM_GPU_MODE=hardware\n'
+    fi
+    exit 0
+fi
+
+if (( json_output )); then
+    if command -v jq >/dev/null 2>&1; then
+        jq -n \
+            --arg mode "${mode}" \
+            --arg reason "${reason}" \
+            --arg renderer "${renderer:-unknown}" \
+            --arg gl "${gl_version:-unknown}" \
+            --arg gpu "${gpu_names}" \
+            --arg bios "${bios_date:-unknown}" \
+            '{mode:$mode, reason:$reason, renderer:$renderer, opengl:$gl, gpu:$gpu, bios_date:$bios}'
+    else
+        printf '{"mode":"%s","reason":"%s","renderer":"%s","opengl":"%s"}\n' \
+            "${mode}" "${reason//\"/\\\"}" "${renderer:-unknown}" "${gl_version:-unknown}"
+    fi
+    exit 0
+fi
+
+if (( check_only )); then
+    printf 'mode: %s\n' "${mode}"
+    printf 'reason: %s\n' "${reason}"
+    printf 'gpu: %s\n' "${gpu_names}"
+    printf 'renderer: %s\n' "${renderer:-unknown}"
+    printf 'opengl: %s\n' "${gl_version:-unknown}"
+    printf 'bios: %s\n' "${bios_date:-unknown}"
+    exit 0
+fi
+
+install -d -m 0755 "${config_dir}" "${config_dir}/generated"
+
+reason_safe="${reason//\"/}"
+reason_safe="${reason_safe//\\/}"
+reason_safe="${reason_safe//$'\n'/ }"
+new_conf="# Managed by archinum-gpu-detect. Do not edit.
+ARCHINUM_GPU_MODE=${mode}
+ARCHINUM_GPU_REASON=\"${reason_safe}\"
+ARCHINUM_GPU_UPDATED=\"$(date -Is)\"
+"
+if [[ ! -e ${conf_file} ]] || [[ "$(cat "${conf_file}")" != "${new_conf}" ]]; then
+    printf '%s' "${new_conf}" >"${conf_file}.tmp.$$"
+    mv -f -- "${conf_file}.tmp.$$" "${conf_file}"
+fi
+
+if [[ ${mode} == "safe" ]]; then
+    fragment_content=${linux_fragment_safe}
+else
+    fragment_content=${linux_fragment_hardware}
+fi
+if [[ ! -e ${fragment} ]] || [[ "$(cat "${fragment}")" != "${fragment_content}" ]]; then
+    printf '%s' "${fragment_content}" >"${fragment}.tmp.$$"
+    mv -f -- "${fragment}.tmp.$$" "${fragment}"
+fi
+
+if (( quiet == 0 )); then
+    archinum_ok "GPU mode: ${mode} (${reason})"
+    if [[ -n ${renderer} ]]; then
+        archinum_log "renderer: ${renderer} (${gl_version:-unknown})"
+    fi
+fi

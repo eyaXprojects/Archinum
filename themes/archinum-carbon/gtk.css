@@ -1,0 +1,150 @@
+/* Archinum GTK palette: archinum-carbon
+ * Imported by ~/.config/gtk-3.0/gtk.css and ~/.config/gtk-4.0/gtk.css.
+ */
+
+@define-color theme_bg_color #0e1116;
+@define-color theme_fg_color #d7dde8;
+@define-color theme_base_color #161b22;
+@define-color theme_text_color #d7dde8;
+@define-color theme_selected_bg_color #5cc8ff;
+@define-color theme_selected_fg_color #0e1116;
+@define-color insensitive_bg_color #161b22;
+@define-color insensitive_fg_color #6e7681;
+@define-color borders #30363d;
+@define-color warning_color #e3b341;
+@define-color error_color #ff7b72;
+@define-color success_color #7ee787;
+@define-color accent_color #5cc8ff;
+
+window,
+.background {
+    background-color: @theme_bg_color;
+    color: @theme_fg_color;
+}
+
+headerbar,
+.titlebar,
+toolbar {
+    background-color: #161b22;
+    color: #d7dde8;
+    border-color: #30363d;
+}
+
+button {
+    background-color: #161b22;
+    color: #d7dde8;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 4px 10px;
+}
+
+button:hover {
+    background-color: #1c2430;
+    border-color: #5cc8ff;
+}
+
+button:active,
+button:checked {
+    background-color: #5cc8ff;
+    color: #0e1116;
+    border-color: #5cc8ff;
+}
+
+entry,
+spinbutton,
+searchentry {
+    background-color: #161b22;
+    color: #d7dde8;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 4px 8px;
+}
+
+entry:focus,
+searchentry:focus {
+    border-color: #5cc8ff;
+}
+
+selection,
+*:selected {
+    background-color: #5cc8ff;
+    color: #0e1116;
+}
+
+menu,
+popover,
+popover.background,
+tooltip {
+    background-color: #161b22;
+    color: #d7dde8;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+}
+
+menuitem:hover {
+    background-color: #5cc8ff;
+    color: #0e1116;
+}
+
+scrollbar {
+    background-color: #0e1116;
+}
+
+scrollbar slider {
+    background-color: #30363d;
+    border-radius: 6px;
+    min-width: 6px;
+    min-height: 6px;
+}
+
+scrollbar slider:hover {
+    background-color: #5cc8ff;
+}
+
+progressbar progress {
+    background-color: #5cc8ff;
+    border-radius: 4px;
+}
+
+progressbar trough {
+    background-color: #161b22;
+    border-radius: 4px;
+}
+
+switch:checked {
+    background-color: #5cc8ff;
+}
+
+switch:disabled {
+    background-color: #161b22;
+}
+
+checkbutton check:checked,
+radiobutton radio:checked {
+    background-color: #5cc8ff;
+    color: #0e1116;
+}
+
+separator {
+    background-color: #30363d;
+}
+
+link {
+    color: #5cc8ff;
+}
+
+.dim-label {
+    color: #6e7681;
+}
+
+.error {
+    color: #ff7b72;
+}
+
+.warning {
+    color: #e3b341;
+}
+
+.success {
+    color: #7ee787;
+}

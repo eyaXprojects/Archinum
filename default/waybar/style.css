@@ -1,0 +1,7 @@
+/*
+ * Archinum Waybar entry point.
+ *
+ * All colour and module styling lives in the active theme file. Theme switches
+ * replace that file and Waybar reloads on SIGUSR2 without a restart.
+ */
+@import url("../archinum/theme/waybar.css");

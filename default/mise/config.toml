@@ -1,0 +1,7 @@
+[settings]
+idiomatic_version_file_enable_tools = ["node", "python", "ruby", "go"]
+experimental = true
+
+[tools]
+# Runtimes are intentionally not pinned. `mise use -g node@lts` writes the
+# user's own ~/.config/mise/config.toml, which Archinum never overwrites.

@@ -1,0 +1,8 @@
+[Unit]
+Description=Archinum low battery check
+Documentation=file:///usr/share/archinum/bin/archinum-battery-low
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/archinum-battery-low
+Nice=5

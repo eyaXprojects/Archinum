@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+#
+# Archinum keybinding cheat sheet.
+#
+# In a Wayland session the list opens in Fuzzel's dmenu mode, so it can be
+# filtered by typing. Without a session it prints to the terminal. The list is
+# the human-readable twin of default/hypr/keybinds.lua.
+
+set -euo pipefail
+
+plain=0
+case "${1:-}" in
+    --plain|--list) plain=1 ;;
+    -h|--help)
+        cat <<'EOF'
+Usage: archinum-keys [--plain]
+
+Without --plain the bindings open in a searchable Fuzzel window.
+EOF
+        exit 0
+        ;;
+esac
+
+read -r -d '' bindings <<'EOF' || true
+Super + Return            Terminal (foot server client)
+Super + Shift + Return    Default terminal (archinum terminal --exec)
+Super + Alt + Space       Archinum control menu
+Super + K                 This keybinding cheat sheet
+Super + T                 tmux session "main"
+Super + N                 Neovim
+Super + E                 Files (Thunar)
+Super + B                 Chromium
+Super + Shift + B         Chromium incognito
+Super + Q                 Close the focused window
+Super + Shift + Q         Kill the focused window
+Super + V                 Toggle floating
+Super + P                 Toggle pseudo-tiling
+Super + F                 Toggle fullscreen
+Super + Shift + F         Toggle maximize
+Super + J                 Toggle split direction
+Super + G                 Toggle window group
+Super + Arrow             Focus in a direction
+Super + Shift + Arrow     Move window in a direction
+Super + Tab               Cycle windows forward
+Super + Shift + Tab       Cycle windows backward
+Super + 1..0              Switch workspace
+Super + Shift + 1..0      Move window to workspace
+Super + `                 Toggle scratchpad
+Super + Shift + `         Move window to scratchpad
+Super + mouse wheel       Previous / next workspace
+Super + mouse drag        Move window
+Super + right drag        Resize window
+Super + L                 Lock screen
+Super + Shift + P         Power menu
+Super + Shift + E         Exit Hyprland
+Print                     Screenshot (whole output)
+Super + Shift + S         Region screenshot
+Super + Shift + Print     Screenshot to clipboard
+XF86Audio*                Volume and media control
+XF86MonBrightness*        Screen brightness
+EOF
+
+if (( plain )) || [[ -z ${WAYLAND_DISPLAY:-} ]] || ! command -v fuzzel >/dev/null 2>&1; then
+    printf '%s\n' "${bindings}"
+    exit 0
+fi
+
+printf '%s\n' "${bindings}" | fuzzel --dmenu --prompt="Keys  " --width=78 --lines=24 --placeholder="Filter keybindings"

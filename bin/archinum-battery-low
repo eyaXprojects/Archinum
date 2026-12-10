@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Archinum battery hook dispatcher.
+#
+# Invoked by archinum-battery.timer every two minutes. Emits a user hook only
+# when the battery crosses into the low state, so a notification/action runs
+# once rather than every timer tick.
+
+set -euo pipefail
+
+threshold=${ARCHINUM_BATTERY_LOW_THRESHOLD:-10}
+recover=${ARCHINUM_BATTERY_RECOVER_THRESHOLD:-15}
+state_dir="${XDG_RUNTIME_DIR:-${HOME}/.cache}/archinum"
+state_file="${state_dir}/battery-low-active"
+
+mkdir -p "${state_dir}"
+
+capacity=""
+status=""
+for battery in /sys/class/power_supply/BAT*; do
+    [[ -r ${battery}/capacity ]] || continue
+    capacity="$(cat "${battery}/capacity" 2>/dev/null || true)"
+    status="$(cat "${battery}/status" 2>/dev/null || true)"
+    [[ ${status} == "Discharging" ]] && break
+done
+
+if [[ -z ${capacity} ]]; then
+    exit 0
+fi
+
+if [[ ${status} == "Discharging" ]] && (( capacity <= threshold )); then
+    if [[ ! -e ${state_file} ]]; then
+        : >"${state_file}"
+        if command -v archinum >/dev/null 2>&1; then
+            archinum hook battery-low "${capacity}" || true
+        fi
+        if command -v notify-send >/dev/null 2>&1; then
+            notify-send --urgency=critical \
+                --app-name=Archinum \
+                "Battery low (${capacity}%)" \
+                "Plug in the charger. The system will suspend at critical level."
+        fi
+    fi
+elif [[ ${status} == "Charging" || ${status} == "Full" ]] || (( capacity >= recover )); then
+    rm -f "${state_file}"
+fi

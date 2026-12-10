@@ -1,0 +1,129 @@
+{
+    "layer": "top",
+    "position": "top",
+    "height": 30,
+    "spacing": 0,
+    "margin-top": 0,
+    "margin-bottom": 0,
+    "margin-left": 0,
+    "margin-right": 0,
+    "reload_style_on_change": true,
+    "modules-left": [
+        "custom/menu",
+        "hyprland/workspaces",
+        "hyprland/window"
+    ],
+    "modules-center": [
+        "clock"
+    ],
+    "modules-right": [
+        "tray",
+        "pulseaudio",
+        "network",
+        "cpu",
+        "memory",
+        "temperature",
+        "backlight",
+        "battery"
+    ],
+    "custom/menu": {
+        "format": "MENU",
+        "tooltip": false,
+        "on-click": "archinum menu"
+    },
+    "hyprland/workspaces": {
+        "format": "{name}",
+        "on-click": "activate",
+        "all-outputs": true,
+        "persistent-workspaces": {
+            "*": 5
+        }
+    },
+    "hyprland/window": {
+        "format": "{title}",
+        "max-length": 64,
+        "separate-outputs": true
+    },
+    "clock": {
+        "interval": 30,
+        "format": "{%H:%M}",
+        "format-alt": "{%a %d %b}",
+        "tooltip-format": "<tt>{%A %d %B %Y}</tt>\nWeek {%V}",
+        "calendar": {
+            "mode": "month",
+            "format": {
+                "months": "<span color='#7aa2f7'><b>{}</b></span>",
+                "days": "<span color='#c0caf5'>{}</span>",
+                "today": "<span color='#1a1b26' background='#7aa2f7'><b>{}</b></span>"
+            }
+        }
+    },
+    "cpu": {
+        "interval": 5,
+        "format": "CPU {usage}%",
+        "tooltip": false,
+        "on-click": "footclient -e btop"
+    },
+    "memory": {
+        "interval": 5,
+        "format": "MEM {percentage}%",
+        "tooltip-format": "RAM {used} / {total}\nSwap {swapUsed} / {swapTotal}",
+        "on-click": "footclient -e btop"
+    },
+    "temperature": {
+        "interval": 10,
+        "critical-threshold": 85,
+        "format": "TEMP {temperatureC}°C",
+        "tooltip": false
+    },
+    "backlight": {
+        "interval": 5,
+        "format": "LCD {percent}%",
+        "tooltip": false
+    },
+    "battery": {
+        "interval": 30,
+        "states": {
+            "warning": 20,
+            "critical": 10
+        },
+        "format": "BAT {icon} {capacity}%",
+        "format-charging": "BAT {icon} {capacity}%",
+        "format-plugged": "BAT {capacity}%",
+        "format-alt": "BAT {time}",
+        "format-icons": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4"
+        ],
+        "tooltip-format": "{timeTo} ({capacity}%)"
+    },
+    "network": {
+        "interval": 5,
+        "format-wifi": "WIFI {essid}",
+        "format-ethernet": "NET {ifname}",
+        "format-linked": "NET {ifname}",
+        "format-disconnected": "NET off",
+        "tooltip-format": "{ifname}\n{ipaddr}/{cidr}\n{essid}\nUp {upbytes}  Down {downbytes}",
+        "on-click": "footclient -e nmtui"
+    },
+    "pulseaudio": {
+        "interval": 5,
+        "format": "VOL {volume}%",
+        "format-muted": "VOL mute",
+        "format-source": "MIC {volume}%",
+        "format-source-muted": "MIC mute",
+        "on-click": "pavucontrol",
+        "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+        "on-scroll-up": "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+",
+        "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-",
+        "scroll-step": 5
+    },
+    "tray": {
+        "icon-size": 16,
+        "spacing": 8,
+        "show-passive-items": false
+    }
+}

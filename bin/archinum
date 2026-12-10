@@ -1,0 +1,977 @@
+#!/usr/bin/env bash
+#
+# Archinum command-line interface.
+#
+# The CLI is intentionally dependency-light: Bash, coreutils, pacman, and the
+# native desktop tools. It is safe to run from a TTY, the Live ISO, or a
+# Hyprland session. Commands that edit system state re-execute through sudo.
+
+set -euo pipefail
+
+SELF="$(readlink -f -- "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${SELF}")" && pwd)"
+
+if [[ -z ${ARCHINUM_DATA_DIR:-} ]]; then
+    if [[ -f ${SCRIPT_DIR}/../VERSION && -d ${SCRIPT_DIR}/../install ]]; then
+        ARCHINUM_DATA_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+    else
+        ARCHINUM_DATA_DIR="/usr/share/archinum"
+    fi
+fi
+export ARCHINUM_DATA_DIR
+# shellcheck source=../install/lib.sh
+. "${ARCHINUM_DATA_DIR}/install/lib.sh"
+
+usage() {
+    cat <<'EOF'
+Archinum control CLI
+
+Usage:
+  archinum menu [main|system|power|theme|install]
+  archinum update [--no-snapshot] [--no-mirrors]
+  archinum theme list
+  archinum theme current
+  archinum theme set <name> [--quiet]
+  archinum theme menu
+  archinum install <dev|editor|ai|gaming|docker>
+  archinum doctor
+  archinum hook <event> [args...]
+  archinum terminal [name|--exec [command...]]
+  archinum editor [name|--exec [files...]]
+  archinum power [status|saver|balanced|performance]
+  archinum wallpaper
+  archinum keys
+  archinum session
+  archinum gpu [--check|--force-safe|--force-hw]
+  archinum version
+
+Key bindings: Super+Alt+Space opens the menu; Super+K opens the key list.
+EOF
+}
+
+# ---------------------------------------------------------------------------
+# Session and user helpers
+# ---------------------------------------------------------------------------
+
+user_name() {
+    if [[ ${EUID} -eq 0 && -n ${SUDO_USER:-} && ${SUDO_USER} != root ]]; then
+        printf '%s\n' "${SUDO_USER}"
+    else
+        printf '%s\n' "${USER:-$(id -un)}"
+    fi
+}
+
+user_home() {
+    local name
+    name="$(user_name)"
+    getent passwd "${name}" 2>/dev/null | cut -d: -f6 || printf '%s\n' "${HOME}"
+}
+
+in_wayland() {
+    [[ -n ${WAYLAND_DISPLAY:-} && -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]
+}
+
+hyprctl_ok() {
+    command -v hyprctl >/dev/null 2>&1 && hyprctl version >/dev/null 2>&1
+}
+
+notify() {
+    if command -v notify-send >/dev/null 2>&1 && [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+        notify-send --app-name=Archinum "$@" >/dev/null 2>&1 || true
+    fi
+}
+
+launch() {
+    if hyprctl_ok; then
+        hyprctl dispatch exec -- "$*" >/dev/null 2>&1 || true
+    else
+        setsid "$@" >/dev/null 2>&1 </dev/null &
+    fi
+}
+
+fuzzel_pick() {
+    local prompt=$1
+    shift
+    if command -v fuzzel >/dev/null 2>&1 && [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+        printf '%s\n' "$@" | fuzzel --dmenu --prompt="${prompt} " --width=46 --lines=14
+        return
+    fi
+    # Plain TTY fallback. The selection is printed on stdout; prompts go to
+    # stderr so callers can capture the result with command substitution.
+    local index=1 item choice
+    printf '\n%s\n' "${prompt}" >&2
+    for item in "$@"; do
+        printf '  %2d) %s\n' "${index}" "${item}" >&2
+        index=$((index + 1))
+    done
+    printf 'Select [1-%d, empty to cancel]: ' "$#" >&2
+    read -r choice || return 1
+    [[ ${choice} =~ ^[0-9]+$ ]] || return 1
+    (( choice >= 1 && choice <= $# )) || return 1
+    set -- "$@"
+    index=1
+    for item in "$@"; do
+        if (( index == choice )); then
+            printf '%s\n' "${item}"
+            return 0
+        fi
+        index=$((index + 1))
+    done
+    return 1
+}
+
+confirm() {
+    local answer
+    if command -v fuzzel >/dev/null 2>&1 && [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+        answer="$(fuzzel_pick "$1" "No" "Yes" 2>/dev/null)" || return 1
+        [[ ${answer} == "Yes" ]]
+        return
+    fi
+    printf '%s [y/N] ' "$1" >&2
+    read -r answer || return 1
+    [[ ${answer} =~ ^[Yy]([Ee][Ss])?$ ]]
+}
+
+foot_command() {
+    if command -v footclient >/dev/null 2>&1; then
+        printf 'footclient -e %s\n' "$*"
+    elif command -v foot >/dev/null 2>&1; then
+        printf 'foot -e %s\n' "$*"
+    else
+        return 1
+    fi
+}
+
+launch_in_terminal() {
+    local cmd
+    cmd="$(foot_command "$@")" || {
+        notify "No terminal available" "$*"
+        return 1
+    }
+    if hyprctl_ok; then
+        hyprctl dispatch exec -- "${cmd}" >/dev/null 2>&1 || true
+    else
+        setsid sh -c "${cmd}" >/dev/null 2>&1 </dev/null &
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Themes
+# ---------------------------------------------------------------------------
+
+theme_roots() {
+    printf '%s\n' "${XDG_CONFIG_HOME:-${HOME}/.config}/archinum/themes"
+    printf '%s\n' "${ARCHINUM_DATA_DIR}/themes"
+}
+
+theme_name_valid() {
+    [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [[ $1 != *..* ]]
+}
+
+theme_dir_for() {
+    local name=$1 root
+    theme_name_valid "${name}" || return 1
+    while IFS= read -r root; do
+        [[ -d ${root}/${name} ]] || continue
+        printf '%s\n' "${root}/${name}"
+        return 0
+    done < <(theme_roots)
+    return 1
+}
+
+theme_conf_value() {
+    local file=$1 key=$2 value
+    [[ -r ${file} ]] || return 1
+    value="$(sed -n "s/^${key}=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "${file}" | head -n 1)"
+    [[ -n ${value} ]] || return 1
+    printf '%s\n' "${value}"
+}
+
+theme_current() {
+    local file="${XDG_CONFIG_HOME:-${HOME}/.config}/archinum/current-theme"
+    if [[ -r ${file} ]]; then
+        head -n 1 "${file}"
+    else
+        printf '%s\n' "${ARCHINUM_DEFAULT_THEME}"
+    fi
+}
+
+theme_list() {
+    local current name flag description
+    current="$(theme_current)"
+    theme_rows | while IFS=$'\t' read -r name _ description; do
+        if [[ ${name} == "${current}" ]]; then
+            flag="*"
+        else
+            flag=" "
+        fi
+        printf '%s %-20s %s\n' "${flag}" "${name}" "${description}"
+    done
+}
+
+theme_rows() {
+    local root dir name description seen=" "
+    while IFS= read -r root; do
+        [[ -d ${root} ]] || continue
+        for dir in "${root}"/*; do
+            [[ -d ${dir} ]] || continue
+            name="$(basename "${dir}")"
+            [[ -s ${dir}/theme.conf ]] || continue
+            case ${seen} in
+                *" ${name} "*) continue ;;
+            esac
+            seen+="${name} "
+            printf '%s\t%s\t%s\n' "${name}" "${dir}" \
+                "$(theme_conf_value "${dir}/theme.conf" description || true)"
+        done
+    done < <(theme_roots)
+}
+
+theme_reload() {
+    local name=$1
+    local config="${XDG_CONFIG_HOME:-${HOME}/.config}/archinum"
+    if [[ ${ARCHINUM_NO_RELOAD:-0} == 1 ]]; then
+        return 0
+    fi
+    if hyprctl_ok; then
+        hyprctl reload >/dev/null 2>&1 || true
+    fi
+    if command -v pkill >/dev/null 2>&1; then
+        pkill -USR2 -x waybar >/dev/null 2>&1 || true
+    fi
+    if command -v makoctl >/dev/null 2>&1 && pgrep -x mako >/dev/null 2>&1; then
+        makoctl reload >/dev/null 2>&1 || true
+    fi
+    # foot snapshots its palette when it starts. Restart the server only when
+    # no client window is attached; running shells are never terminated.
+    if command -v systemctl >/dev/null 2>&1 && ! pgrep -x footclient >/dev/null 2>&1; then
+        systemctl --user try-restart foot.service >/dev/null 2>&1 || true
+    fi
+    if command -v gsettings >/dev/null 2>&1; then
+        gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' >/dev/null 2>&1 || true
+    fi
+    # Neovim reloads the generated theme on FocusGained; GTK applications pick
+    # up the new CSS on their next start. Fuzzel and hyprlock read at launch.
+    archinum_wallpaper >/dev/null 2>&1 || true
+    notify "Theme: ${name}" "Hyprland, Waybar, mako, foot, and GTK colours updated"
+    "${SELF}" hook theme-set "${name}" >/dev/null 2>&1 || true
+    printf '%s\n' "${name}" >"${config}/current-theme"
+}
+
+theme_set() {
+    local name="" quiet=0
+    while (($#)); do
+        case "$1" in
+            --quiet) quiet=1; shift ;;
+            -*) archinum_die "unknown theme option: $1" ;;
+            *) name=$1; shift ;;
+        esac
+    done
+    [[ -n ${name} ]] || archinum_die "theme set needs a name; run 'archinum theme list'"
+    theme_name_valid "${name}" || archinum_die "invalid theme name: ${name}"
+
+    local src
+    src="$(theme_dir_for "${name}")" || archinum_die "theme not found: ${name}"
+    local -a required=(
+        theme.conf shell.sh hyprland.lua waybar.css foot.ini fuzzel.ini
+        mako.conf neovim.lua gtk.css
+    )
+    local file
+    for file in "${required[@]}"; do
+        [[ -s ${src}/${file} ]] || archinum_die "theme ${name} is missing ${file}"
+    done
+
+    local config theme_dir tmp background
+    config="${XDG_CONFIG_HOME:-${HOME}/.config}/archinum"
+    theme_dir="${config}/theme"
+    install -d -m 0755 "${config}" "${theme_dir}" "${config}/generated"
+    for file in "${required[@]}"; do
+        tmp="${theme_dir}/.${file}.tmp.$$"
+        cp -- "${src}/${file}" "${tmp}"
+        chmod 0644 "${tmp}"
+        mv -f -- "${tmp}" "${theme_dir}/${file}"
+    done
+    printf '%s\n' "${name}" >"${config}/current-theme"
+
+    # GTK imports the managed palette; create the import once for users who
+    # predate the current seeder. Never overwrite a user's gtk.css.
+    local gtk_version gtk_css
+    for gtk_version in gtk-3.0 gtk-4.0; do
+        gtk_css="${XDG_CONFIG_HOME:-${HOME}/.config}/${gtk_version}/gtk.css"
+        if [[ ! -e ${gtk_css} ]]; then
+            install -d -m 0755 "$(dirname -- "${gtk_css}")"
+            printf '%s\n' '/* Archinum colour palette. Personal rules can be added below the import. */' \
+                '@import url("../archinum/theme/gtk.css");' >"${gtk_css}"
+        fi
+    done
+
+    background="$(theme_conf_value "${theme_dir}/theme.conf" background || true)"
+    if (( quiet == 0 )); then
+        archinum_ok "theme set to ${name}"
+        [[ -n ${background} ]] && archinum_log "background ${background}"
+    fi
+    theme_reload "${name}"
+}
+
+theme_menu() {
+    local current choice name description line
+    current="$(theme_current)"
+    local -a names=() lines=()
+    while IFS=$'\t' read -r name _ description; do
+        [[ -n ${name} ]] || continue
+        if [[ ${name} == "${current}" ]]; then
+            lines+=("${name}  (active)  ${description}")
+        else
+            lines+=("${name}  ${description}")
+        fi
+        names+=("${name}")
+    done < <(theme_rows)
+    ((${#names[@]})) || archinum_die "no themes are installed"
+    choice="$(fuzzel_pick "Theme" "${lines[@]}")" || return 0
+    name="${choice%%  *}"
+    theme_set "${name}"
+}
+
+# ---------------------------------------------------------------------------
+# Wallpaper
+# ---------------------------------------------------------------------------
+
+archinum_wallpaper() {
+    local config theme_dir bg image override
+    config="${XDG_CONFIG_HOME:-${HOME}/.config}/archinum"
+    theme_dir="${config}/theme"
+    bg="$(theme_conf_value "${theme_dir}/theme.conf" background || true)"
+    [[ -n ${bg} ]] || bg="#0e1116"
+    image=""
+    if [[ -r ${config}/wallpaper ]]; then
+        override="$(grep -v '^[[:space:]]*#' "${config}/wallpaper" | head -n 1 || true)"
+        case ${override} in
+            color:*) bg=${override#color:} ;;
+            "") ;;
+            *) image=${override} ;;
+        esac
+    fi
+    [[ -n ${WAYLAND_DISPLAY:-} ]] || return 0
+    command -v swaybg >/dev/null 2>&1 || return 0
+    pkill -x swaybg >/dev/null 2>&1 || true
+    if [[ -n ${image} && -r ${image} ]]; then
+        setsid swaybg -i "${image}" -m fill >/dev/null 2>&1 </dev/null &
+    else
+        setsid swaybg -c "${bg}" >/dev/null 2>&1 </dev/null &
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Menus
+# ---------------------------------------------------------------------------
+
+menu_windows() {
+    command -v jq >/dev/null 2>&1 || archinum_die "jq is required for the window menu"
+    hyprctl_ok || archinum_die "Hyprland is not running"
+    local choice address
+    local -a windows=()
+    mapfile -t windows < <(hyprctl clients -j | jq -r '.[] | "\(.address)\t\(.title)  [\(.class)]"')
+    ((${#windows[@]})) || {
+        notify "No windows" "Open an application first"
+        return 0
+    }
+    choice="$(fuzzel_pick "Window" "${windows[@]}")" || return 0
+    address="${choice%%$'\t'*}"
+    hyprctl dispatch focuswindow "address:${address}" >/dev/null 2>&1 || true
+}
+
+menu_system() {
+    local choice
+    choice="$(fuzzel_pick "System" \
+        "Update system" \
+        "Doctor" \
+        "Reload Hyprland" \
+        "Restart Waybar" \
+        "Network (nmtui)" \
+        "Bluetooth" \
+        "Audio controls" \
+        "Files" \
+        "Take a snapshot" \
+        "Recompute GPU safe mode" \
+        "Themes" \
+        "Keybindings" \
+        "Install Archinum to disk")" || return 0
+    case "${choice}" in
+        "Update system") launch_in_terminal archinum update ;;
+        "Doctor") launch_in_terminal archinum doctor ;;
+        "Reload Hyprland") hyprctl reload >/dev/null 2>&1 && notify "Hyprland reloaded" ;;
+        "Restart Waybar") pkill -x waybar >/dev/null 2>&1 || true; launch waybar ;;
+        "Network (nmtui)") launch_in_terminal nmtui ;;
+        "Bluetooth") launch_in_terminal bluetoothctl ;;
+        "Audio controls") launch pavucontrol ;;
+        "Files") launch thunar ;;
+        "Take a snapshot") launch_in_terminal sudo snapper -c root create --description "manual $(date +%F-%H%M)" ;;
+        "Recompute GPU safe mode") "${SELF}" gpu >/dev/null 2>&1 || true; hyprctl reload >/dev/null 2>&1 || true; notify "GPU check complete" "Run archinum doctor for details" ;;
+        "Themes") theme_menu ;;
+        "Keybindings") "${SELF}" keys ;;
+        "Install Archinum to disk") launch_in_terminal sudo archinum-install-disk ;;
+    esac
+}
+
+menu_power() {
+    local choice
+    local -a options=(
+        "Log out"
+        "Suspend"
+        "Reboot"
+        "Shut down"
+        "Power profile: saver"
+        "Power profile: balanced"
+        "Power profile: performance"
+    )
+    # hyprlock ships with the installed system only; hide the entry on the Live
+    # ISO instead of offering an action that cannot run.
+    if command -v hyprlock >/dev/null 2>&1; then
+        options=("Lock" "${options[@]}")
+    fi
+    choice="$(fuzzel_pick "Power" "${options[@]}")" || return 0
+    case "${choice}" in
+        "Lock") launch hyprlock ;;
+        "Log out") confirm "Log out of Hyprland?" && hyprctl dispatch exit ;;
+        "Suspend") confirm "Suspend now?" && systemctl suspend ;;
+        "Reboot") confirm "Reboot the system?" && systemctl reboot ;;
+        "Shut down") confirm "Power off the system?" && systemctl poweroff ;;
+        "Power profile: saver") "${SELF}" power saver ;;
+        "Power profile: balanced") "${SELF}" power balanced ;;
+        "Power profile: performance") "${SELF}" power performance ;;
+    esac
+}
+
+menu_install() {
+    local choice
+    choice="$(fuzzel_pick "Install" \
+        "Install Archinum to disk" \
+        "Install developer tools" \
+        "Install editors" \
+        "Install AI tools" \
+        "Install gaming stack")" || return 0
+    case "${choice}" in
+        "Install Archinum to disk") launch_in_terminal sudo archinum-install-disk ;;
+        "Install developer tools") launch_in_terminal archinum install dev ;;
+        "Install editors") launch_in_terminal archinum install editor ;;
+        "Install AI tools") launch_in_terminal archinum install ai ;;
+        "Install gaming stack") launch_in_terminal archinum install gaming ;;
+    esac
+}
+
+menu_main() {
+    local section=${1:-main} choice
+    case "${section}" in
+        system) menu_system; return ;;
+        power) menu_power; return ;;
+        theme) theme_menu; return ;;
+        install) menu_install; return ;;
+        main) ;;
+        *) archinum_die "unknown menu section: ${section}" ;;
+    esac
+    choice="$(fuzzel_pick "Archinum" \
+        "Applications" \
+        "Window" \
+        "System" \
+        "Themes" \
+        "Power" \
+        "Keybindings" \
+        "Doctor" \
+        "Install Archinum to disk")" || return 0
+    case "${choice}" in
+        "Applications") launch fuzzel ;;
+        "Window") menu_windows ;;
+        "System") menu_system ;;
+        "Themes") theme_menu ;;
+        "Power") menu_power ;;
+        "Keybindings") "${SELF}" keys ;;
+        "Doctor") launch_in_terminal archinum doctor ;;
+        "Install Archinum to disk") launch_in_terminal sudo archinum-install-disk ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
+# Update
+# ---------------------------------------------------------------------------
+
+snapshot_create() {
+    local description=$1
+    if ! archinum_is_btrfs; then
+        return 0
+    fi
+    if ! command -v snapper >/dev/null 2>&1; then
+        return 0
+    fi
+    if [[ ! -f /etc/snapper/configs/root ]]; then
+        return 0
+    fi
+    snapper --config root create \
+        --description "${description}" \
+        --userdata "archinum=$(date +%s)" >/dev/null 2>&1 || {
+        archinum_warn "could not create snapper snapshot: ${description}"
+        return 0
+    }
+    archinum_ok "snapshot: ${description}"
+}
+
+run_as_user() {
+    local user=$1 home=$2
+    shift 2
+    if [[ -z ${user} || ${user} == root ]]; then
+        return 0
+    fi
+    if command -v runuser >/dev/null 2>&1; then
+        runuser -u "${user}" -- env HOME="${home}" XDG_CONFIG_HOME="${home}/.config" \
+            XDG_STATE_HOME="${home}/.local/state" "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo -u "${user}" env HOME="${home}" XDG_CONFIG_HOME="${home}/.config" \
+            XDG_STATE_HOME="${home}/.local/state" "$@"
+    fi
+}
+
+update_system() {
+    local do_snapshot=1 do_mirrors=1
+    if [[ ${EUID} -ne 0 ]]; then
+        archinum_has sudo || archinum_die "updates require root or sudo"
+        exec sudo -- "${SELF}" update "$@"
+    fi
+    while (($#)); do
+        case "$1" in
+            --no-snapshot) do_snapshot=0; shift ;;
+            --no-mirrors) do_mirrors=0; shift ;;
+            *) archinum_die "unknown update option: $1" ;;
+        esac
+    done
+
+    if ! archinum_arch_linux; then
+        archinum_die "archinum update is supported on Arch Linux only"
+    fi
+
+    local target_user target_home log_file
+    target_user="${SUDO_USER:-}"
+    [[ ${target_user} == root ]] && target_user=""
+    target_home=""
+    if [[ -n ${target_user} ]]; then
+        target_home="$(getent passwd "${target_user}" | cut -d: -f6)"
+    fi
+    if [[ -n ${target_home} ]]; then
+        install -d -m 0755 "${target_home}/.local/state/archinum"
+        log_file="${target_home}/.local/state/archinum/update.log"
+    else
+        log_file="/var/log/archinum-update.log"
+    fi
+    exec 9>>"${log_file}"
+    printf '\n===== archinum update %s =====\n' "$(date -Is)" >&9
+
+    archinum_step "Refreshing mirrors"
+    if (( do_mirrors )) && command -v reflector >/dev/null 2>&1; then
+        if timeout 30 reflector --latest 10 --protocol https --sort rate \
+            --save /etc/pacman.d/mirrorlist >/dev/null 2>&1; then
+            archinum_ok "mirrorlist refreshed"
+        else
+            archinum_warn "mirror refresh failed; keeping the existing mirrorlist"
+        fi
+    else
+        archinum_log "mirror refresh skipped"
+    fi
+
+    if (( do_snapshot )); then
+        archinum_step "Creating a pre-update snapshot"
+        snapshot_create "archinum pre-update $(date +%F-%H%M)"
+    fi
+
+    archinum_step "Updating the package databases and keyring"
+    pacman -Sy --needed --noconfirm archlinux-keyring
+
+    archinum_step "Upgrading the system"
+    pacman -Su --noconfirm
+
+    archinum_step "Applying Archinum system defaults"
+    local deployer="/usr/share/archinum/install.sh"
+    if [[ ! -x ${deployer} ]]; then
+        archinum_die "the Archinum system tree is missing at /usr/share/archinum"
+    fi
+    ARCHINUM_DATA_DIR=/usr/share/archinum "${deployer}" \
+        --deploy --skip-packages --yes --no-initramfs
+
+    if (( do_snapshot )); then
+        archinum_step "Creating a post-update snapshot"
+        snapshot_create "archinum post-update $(date +%F-%H%M)"
+    fi
+
+    if [[ -n ${target_user} && -n ${target_home} ]]; then
+        local current_theme theme_bin
+        current_theme="$(run_as_user "${target_user}" "${target_home}" cat "${target_home}/.config/archinum/current-theme" 2>/dev/null || true)"
+        theme_bin="/usr/share/archinum/bin/archinum"
+        if [[ -n ${current_theme} && -x ${theme_bin} ]]; then
+            run_as_user "${target_user}" "${target_home}" env ARCHINUM_NO_RELOAD=1 \
+                "${theme_bin}" theme set "${current_theme}" --quiet || true
+        fi
+        run_as_user "${target_user}" "${target_home}" "${theme_bin}" hook post-update || true
+    fi
+
+    archinum_ok "update complete"
+    archinum_log "reboot recommended after a kernel or graphics stack update"
+}
+
+# ---------------------------------------------------------------------------
+# Doctor
+# ---------------------------------------------------------------------------
+
+doctor_kv() {
+    printf '  %-24s %s\n' "$1" "$2"
+}
+
+doctor_services() {
+    local unit state
+    for unit in NetworkManager.service bluetooth.service earlyoom.service \
+        irqbalance.service ananicy-cpp.service archinum-cpu-governor.service; do
+        if ! systemctl list-unit-files "${unit}" >/dev/null 2>&1; then
+            continue
+        fi
+        state="$(systemctl is-active "${unit}" 2>/dev/null || true)"
+        [[ -n ${state} ]] || state="unknown"
+        if [[ ${state} == active ]]; then
+            printf '  %-34s %s\n' "${unit}" "${state}"
+        else
+            printf '  %-34s %s\n' "${unit}" "${state}"
+        fi
+    done
+}
+
+doctor_gpu() {
+    local line renderer mode_file mode reason gl
+    line="$(lspci -nn 2>/dev/null | grep -Ei 'vga|3d|display' | head -n 3 || true)"
+    [[ -n ${line} ]] && doctor_kv "GPU" "${line//$'\n'/ | }"
+    renderer=""
+    if command -v glxinfo >/dev/null 2>&1 && [[ -n ${DISPLAY:-} ]]; then
+        renderer="$(glxinfo -B 2>/dev/null | sed -n 's/^OpenGL renderer string: //p' | head -n 1 || true)"
+        gl="$(glxinfo -B 2>/dev/null | sed -n 's/^OpenGL core profile version string: //p' | head -n 1 || true)"
+        [[ -n ${renderer} ]] && doctor_kv "OpenGL renderer" "${renderer}"
+        [[ -n ${gl} ]] && doctor_kv "OpenGL core" "${gl}"
+    fi
+    mode_file="${XDG_CONFIG_HOME:-${HOME}/.config}/archinum/gpu-safe.conf"
+    if [[ -r ${mode_file} ]]; then
+        mode="$(sed -n 's/^ARCHINUM_GPU_MODE=//p' "${mode_file}" | head -n 1)"
+        reason="$(sed -n 's/^ARCHINUM_GPU_REASON=//p' "${mode_file}" | head -n 1)"
+        doctor_kv "GPU mode" "${mode:-unknown} (${reason:-no reason})"
+    else
+        doctor_kv "GPU mode" "not detected yet (run archinum-gpu-detect --check)"
+    fi
+}
+
+doctor_main() {
+    local os kernel cpu governor mem_total mem_avail swap_used zram failed theme current
+    if [[ -r /etc/os-release ]]; then
+        os="$(sed -n 's/^PRETTY_NAME="\(.*\)"$/\1/p' /etc/os-release | head -n 1)"
+    else
+        os="$(uname -s)"
+    fi
+    kernel="$(uname -r)"
+    cpu="$(awk -F ': ' '/model name/ { print $2; exit }' /proc/cpuinfo)"
+    governor="$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || printf 'n/a')"
+    mem_total="$(awk '/MemTotal/ { printf "%.1f GiB", $2/1048576 }' /proc/meminfo)"
+    mem_avail="$(awk '/MemAvailable/ { printf "%.1f GiB", $2/1048576 }' /proc/meminfo)"
+    swap_used="$(free -h | awk '/^Swap:/ { print $3 " / " $2 }')"
+
+    printf '\nArchinum doctor\n================\n'
+    printf '\nSystem\n'
+    doctor_kv "OS" "${os}"
+    doctor_kv "Kernel" "${kernel}"
+    doctor_kv "Architecture" "$(uname -m)"
+    doctor_kv "CPU" "${cpu:-unknown}"
+    doctor_kv "CPU governor" "${governor}"
+    doctor_kv "Memory" "${mem_avail} available of ${mem_total}"
+    doctor_kv "Swap" "${swap_used:-none}"
+
+    printf '\nGraphics\n'
+    doctor_gpu
+    if command -v hyprctl >/dev/null 2>&1 && hyprctl version >/dev/null 2>&1; then
+        doctor_kv "Hyprland" "$(hyprctl version | head -n 1)"
+        doctor_kv "Active workspace" "$(hyprctl activeworkspace -j 2>/dev/null | jq -r '.id // "?"' 2>/dev/null || printf '?')"
+    else
+        doctor_kv "Hyprland" "not running"
+    fi
+
+    printf '\nMemory devices\n'
+    if command -v zramctl >/dev/null 2>&1; then
+        zram="$(zramctl --noheadings --output NAME,ALGORITHM,DISKSIZE,DATA,COMPR 2>/dev/null || true)"
+        if [[ -n ${zram} ]]; then
+            printf '%s\n' "${zram}" | sed 's/^/  /'
+        else
+            doctor_kv "zram" "none active"
+        fi
+    else
+        doctor_kv "zram" "zramctl is unavailable"
+    fi
+
+    printf '\nServices\n'
+    doctor_services
+    failed="$(systemctl --failed --no-legend 2>/dev/null | wc -l || printf '0')"
+    doctor_kv "Failed units" "${failed}"
+
+    printf '\nStorage\n'
+    df -h / /home /var /tmp 2>/dev/null | awk 'NR == 1 || !seen[$6]++' | sed 's/^/  /'
+    if archinum_is_btrfs; then
+        doctor_kv "Snapper" "$([[ -f /etc/snapper/configs/root ]] && printf 'configured' || printf 'missing')"
+    else
+        doctor_kv "Snapper" "not applicable (non-Btrfs root)"
+    fi
+
+    printf '\nDesktop\n'
+    current="$(theme_current)"
+    doctor_kv "Theme" "${current}"
+    theme="${XDG_CONFIG_HOME:-${HOME}/.config}/archinum/theme"
+    if [[ -s ${theme}/theme.conf ]]; then
+        doctor_kv "Theme files" "present"
+    else
+        doctor_kv "Theme files" "missing (run archinum theme set ${current})"
+    fi
+    doctor_kv "Session log" "${HOME}/.local/state/archinum/session.log"
+
+    printf '\nPackages\n'
+    local pkg
+    for pkg in hyprland waybar foot earlyoom zram-generator mesa vulkan-intel \
+        NetworkManager pipewire wireplumber; do
+        if pacman -Q "${pkg}" >/dev/null 2>&1; then
+            printf '  %-24s %s\n' "${pkg}" "$(pacman -Q "${pkg}" | awk '{ print $2 }')"
+        fi
+    done
+
+    if [[ ${failed} =~ ^[0-9]+$ ]] && (( failed > 0 )); then
+        printf '\nUse: systemctl --failed\n'
+    fi
+    printf '\n'
+}
+
+# ---------------------------------------------------------------------------
+# Terminal, editor, power
+# ---------------------------------------------------------------------------
+
+terminal_command() {
+    local pref file command_name
+    file="${XDG_CONFIG_HOME:-${HOME}/.config}/archinum/terminal"
+    pref="$(head -n 1 "${file}" 2>/dev/null || true)"
+    [[ -n ${pref} ]] || pref="foot"
+    case "${pref}" in
+        foot)
+            if command -v footclient >/dev/null 2>&1 && pgrep -x foot >/dev/null 2>&1; then
+                command_name="footclient"
+            elif command -v foot >/dev/null 2>&1; then
+                command_name="foot"
+            else
+                command_name=""
+            fi
+            ;;
+        *) command_name="${pref}" ;;
+    esac
+    [[ -n ${command_name} ]] || return 1
+    printf '%s\n' "${command_name}"
+}
+
+terminal_main() {
+    local file pref name command_name pkg
+    file="${XDG_CONFIG_HOME:-${HOME}/.config}/archinum/terminal"
+    if [[ ${1:-} == "--exec" ]]; then
+        shift
+        command_name="$(terminal_command)" || archinum_die "no terminal is installed"
+        case "${command_name}" in
+            footclient|foot)
+                if (($#)); then exec "${command_name}" -e "$@"; else exec "${command_name}"; fi
+                ;;
+            kitty) if (($#)); then exec kitty "$@"; else exec kitty; fi ;;
+            alacritty) if (($#)); then exec alacritty -e "$@"; else exec alacritty; fi ;;
+            wezterm) if (($#)); then exec wezterm start -- "$@"; else exec wezterm start; fi ;;
+            *) if (($#)); then exec "${command_name}" "$@"; else exec "${command_name}"; fi ;;
+        esac
+    fi
+    if [[ -z ${1:-} ]]; then
+        terminal_command || archinum_die "no terminal is installed"
+        return 0
+    fi
+    name=$1
+    case "${name}" in
+        foot|kitty|alacritty|wezterm) ;;
+        *) archinum_die "unsupported terminal: ${name} (use foot, kitty, alacritty, or wezterm)" ;;
+    esac
+    if ! command -v "${name}" >/dev/null 2>&1; then
+        case "${name}" in
+            kitty) pkg=kitty ;;
+            alacritty) pkg=alacritty ;;
+            wezterm) pkg=wezterm ;;
+            foot) pkg=foot ;;
+            *) pkg="" ;;
+        esac
+        if [[ -n ${pkg} ]] && confirm "Install ${pkg}?"; then
+            archinum_as_root pacman -S --needed --noconfirm "${pkg}"
+        else
+            archinum_die "${name} is not installed"
+        fi
+    fi
+    install -d -m 0755 "$(dirname -- "${file}")"
+    printf '%s\n' "${name}" >"${file}"
+    archinum_ok "default terminal: ${name}"
+    if [[ ${name} != foot ]]; then
+        archinum_log "Super+Return still uses fast footclient; Super+Shift+Return uses ${name}"
+    fi
+}
+
+editor_main() {
+    local file name
+    file="${XDG_CONFIG_HOME:-${HOME}/.config}/archinum/editor"
+    if [[ ${1:-} == "--exec" ]]; then
+        shift
+        name="$(head -n 1 "${file}" 2>/dev/null || true)"
+        [[ -n ${name} ]] || name="nvim"
+        exec "${name}" "$@"
+    fi
+    if [[ -z ${1:-} ]]; then
+        name="$(head -n 1 "${file}" 2>/dev/null || true)"
+        printf '%s\n' "${name:-nvim}"
+        return 0
+    fi
+    name=$1
+    case "${name}" in
+        nvim|vim|vi|zed|code|helix|hx) ;;
+        *) archinum_die "unsupported editor: ${name} (use nvim, vim, zed, code, or helix)" ;;
+    esac
+    if ! command -v "${name}" >/dev/null 2>&1; then
+        archinum_die "${name} is not installed; run 'archinum install editor'"
+    fi
+    install -d -m 0755 "$(dirname -- "${file}")"
+    printf '%s\n' "${name}" >"${file}"
+    archinum_ok "default editor: ${name}"
+}
+
+power_status() {
+    local governor epp profile line
+    governor="$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || printf 'n/a')"
+    epp="$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null || printf 'n/a')"
+    profile="n/a"
+    if command -v powerprofilesctl >/dev/null 2>&1; then
+        profile="$(powerprofilesctl get 2>/dev/null || printf 'n/a')"
+    fi
+    printf 'CPU governor: %s\n' "${governor}"
+    printf 'Energy preference: %s\n' "${epp}"
+    printf 'Platform profile: %s\n' "${profile}"
+    for line in /sys/class/power_supply/AC*/online /sys/class/power_supply/BAT*/capacity; do
+        [[ -r ${line} ]] || continue
+        printf '%s: %s\n' "$(basename -- "$(dirname -- "${line}")")" "$(cat "${line}")"
+    done
+}
+
+power_set() {
+    local mode=$1 governor=$2 epp=$3 profile=$4
+    if command -v powerprofilesctl >/dev/null 2>&1; then
+        powerprofilesctl set "${profile}" >/dev/null 2>&1 || true
+    fi
+    local policy
+    for policy in /sys/devices/system/cpu/cpufreq/policy*; do
+        [[ -d ${policy} ]] || continue
+        if [[ -w ${policy}/scaling_governor ]]; then
+            printf '%s\n' "${governor}" >"${policy}/scaling_governor" 2>/dev/null || true
+        else
+            archinum_as_root sh -c "printf '%s\n' '${governor}' > '${policy}/scaling_governor'" 2>/dev/null || true
+        fi
+        if [[ -e ${policy}/energy_performance_preference ]]; then
+            if [[ -w ${policy}/energy_performance_preference ]]; then
+                printf '%s\n' "${epp}" >"${policy}/energy_performance_preference" 2>/dev/null || true
+            else
+                archinum_as_root sh -c "printf '%s\n' '${epp}' > '${policy}/energy_performance_preference'" 2>/dev/null || true
+            fi
+        fi
+    done
+    archinum_ok "power mode: ${mode}"
+}
+
+power_main() {
+    local mode=${1:-status}
+    case "${mode}" in
+        status|"") power_status ;;
+        saver) power_set saver powersave power power-saver ;;
+        balanced) power_set balanced schedutil balance_performance balanced ;;
+        performance) power_set performance performance performance performance ;;
+        *) archinum_die "unknown power mode: ${mode} (use status, saver, balanced, performance)" ;;
+    esac
+}
+# ---------------------------------------------------------------------------
+# Install scopes
+# ---------------------------------------------------------------------------
+
+install_scope() {
+    local scope=${1:-}
+    case "${scope}" in
+        dev|editor|ai|gaming|docker) ;;
+        "") archinum_die "usage: archinum install <dev|editor|ai|gaming|docker>" ;;
+        *) archinum_die "unknown install scope: ${scope}" ;;
+    esac
+    if [[ ${EUID} -ne 0 ]]; then
+        archinum_has sudo || archinum_die "package installation requires sudo"
+        exec sudo -- "${SELF}" install "${scope}"
+    fi
+    local script="${ARCHINUM_DATA_DIR}/install/dev.sh"
+    [[ -x ${script} ]] || archinum_die "install/dev.sh is missing"
+    "${script}" --scope "${scope}" --yes
+}
+
+# ---------------------------------------------------------------------------
+# Hooks
+# ---------------------------------------------------------------------------
+
+hook_run() {
+    local event=${1:-}
+    [[ -n ${event} ]] || archinum_die "usage: archinum hook <event> [args...]"
+    shift
+    local dir="${XDG_CONFIG_HOME:-${HOME}/.config}/archinum/hooks/${event}.d"
+    [[ -d ${dir} ]] || return 0
+    local script name status=0
+    while IFS= read -r -d '' script; do
+        [[ -f ${script} && -x ${script} ]] || continue
+        name="$(basename "${script}")"
+        ARCHINUM_HOOK_EVENT="${event}" ARCHINUM_HOOK_NAME="${name}" \
+            "${script}" "${event}" "$@" || {
+            archinum_warn "hook failed: ${event}/${name}"
+            status=1
+        }
+    done < <(find "${dir}" -maxdepth 1 -type f -print0 | sort -z)
+    return "${status}"
+}
+
+# ---------------------------------------------------------------------------
+# Dispatch
+# ---------------------------------------------------------------------------
+
+main() {
+    local command=${1:-help}
+    shift || true
+    case "${command}" in
+        menu) menu_main "$@" ;;
+        update) update_system "$@" ;;
+        theme)
+            case "${1:-list}" in
+                list|"") theme_list ;;
+                current) theme_current ;;
+                set) shift; theme_set "$@" ;;
+                menu) theme_menu ;;
+                *) archinum_die "unknown theme command: $1" ;;
+            esac
+            ;;
+        install) install_scope "$@" ;;
+        doctor) doctor_main ;;
+        hook) hook_run "$@" ;;
+        terminal) terminal_main "$@" ;;
+        editor) editor_main "$@" ;;
+        power) power_main "$@" ;;
+        wallpaper) archinum_wallpaper ;;
+        keys) exec "${SCRIPT_DIR}/archinum-keys" "$@" ;;
+        session) exec "${SCRIPT_DIR}/archinum-session" "$@" ;;
+        gpu) exec "${SCRIPT_DIR}/archinum-gpu-detect" "$@" ;;
+        version|--version|-v)
+            printf 'Archinum %s\n' "${ARCHINUM_VERSION}"
+            ;;
+        help|--help|-h|"") usage ;;
+        *) archinum_die "unknown command: ${command} (try 'archinum help')" ;;
+    esac
+}
+
+main "$@"

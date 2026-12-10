@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Archinum interactive shell defaults.
+#
+# This file is sourced from ~/.bashrc. Put personal changes in
+# ~/.config/archinum/shellrc; they are sourced last and never overwritten.
+
+case $- in
+    *i*) ;;
+    *) return 0 ;;
+esac
+
+export PATH="${HOME}/.local/bin:${PATH}"
+export EDITOR="${EDITOR:-nvim}"
+export VISUAL="${VISUAL:-${EDITOR}}"
+export PAGER="${PAGER:-less}"
+export LESS="${LESS:--R --quit-if-one-screen}"
+export MANPAGER="${MANPAGER:-less -R}"
+export HISTSIZE=50000
+export HISTFILESIZE=50000
+export HISTCONTROL=ignoreboth:erasedups
+export HISTTIMEFORMAT='%F %T '
+export CLICOLOR=1
+export BAT_THEME=ansi
+
+ARCHINUM_CONFIG="${XDG_CONFIG_HOME:-${HOME}/.config}/archinum"
+if [[ -r ${ARCHINUM_CONFIG}/theme/shell.sh ]]; then
+    # shellcheck source=/dev/null
+    . "${ARCHINUM_CONFIG}/theme/shell.sh"
+fi
+
+if [[ -r ${ARCHINUM_CONFIG}/editor ]]; then
+    EDITOR="$(<"${ARCHINUM_CONFIG}/editor")"
+    VISUAL="${EDITOR}"
+fi
+
+if command -v eza >/dev/null 2>&1; then
+    alias ls='eza --group-directories-first --icons=auto'
+    alias ll='eza -lah --group-directories-first --icons=auto --git'
+    alias la='eza -lah --group-directories-first --icons=auto'
+    alias lt='eza --tree --level=2 --icons=auto'
+fi
+command -v bat >/dev/null 2>&1 && alias cat='bat --paging=never'
+command -v btop >/dev/null 2>&1 && alias top='btop'
+command -v rg >/dev/null 2>&1 && alias grep='rg'
+command -v nvim >/dev/null 2>&1 && alias vim='nvim'
+alias vi='vim'
+alias tmux='tmux -f "${XDG_CONFIG_HOME:-${HOME}/.config}/tmux/tmux.conf"'
+alias archinum-keys='archinum keys'
+alias ..='cd ..'
+alias ...='cd ../..'
+alias mkdir='mkdir -p'
+alias df='df -h'
+alias du='du -h'
+alias free='free -h'
+alias ip='ip -color=auto'
+
+if command -v zoxide >/dev/null 2>&1; then
+    eval "$(zoxide init bash)"
+fi
+if command -v mise >/dev/null 2>&1; then
+    eval "$(mise activate bash)"
+fi
+
+# A compact prompt that follows the active colour theme.
+archinum_hex_rgb() {
+    local hex=${1#\#}
+    if [[ ${#hex} -ne 6 ]]; then
+        printf '255;255;255'
+        return 0
+    fi
+    printf '%d;%d;%d' "0x${hex:0:2}" "0x${hex:2:2}" "0x${hex:4:2}"
+}
+
+archinum_prompt() {
+    local status=$?
+    local fg accent green red muted
+    local mark='$' mark_color prompt_color
+    fg=${ARCHINUM_THEME_FOREGROUND:-#cdd6f4}
+    accent=${ARCHINUM_THEME_ACCENT:-#89b4fa}
+    green=${ARCHINUM_THEME_GREEN:-#a6e3a1}
+    red=${ARCHINUM_THEME_RED:-#f38ba8}
+    muted=${ARCHINUM_THEME_MUTED:-#6c7086}
+    mark_color=${green}
+    if (( status != 0 )); then
+        mark_color=${red}
+    fi
+    prompt_color="$(archinum_hex_rgb "${accent}")"
+    local fg_rgb green_rgb mark_rgb muted_rgb
+    fg_rgb="$(archinum_hex_rgb "${fg}")"
+    green_rgb="$(archinum_hex_rgb "${green}")"
+    mark_rgb="$(archinum_hex_rgb "${mark_color}")"
+    muted_rgb="$(archinum_hex_rgb "${muted}")"
+    PS1="\[\e[38;2;${prompt_color}m\][\t] \[\e[38;2;${green_rgb}m\]\u@\h \[\e[38;2;${fg_rgb}m\]\w \[\e[38;2;${mark_rgb}m\]${mark} \[\e[0m\]"
+    PS2="\[\e[38;2;${muted_rgb}m\]> \[\e[0m\]"
+    return "${status}"
+}
+
+if [[ -z ${PROMPT_COMMAND:-} ]]; then
+    PROMPT_COMMAND='archinum_prompt'
+else
+    case ${PROMPT_COMMAND} in
+        *archinum_prompt*) ;;
+        *) PROMPT_COMMAND='archinum_prompt;'"${PROMPT_COMMAND}" ;;
+    esac
+fi
+
+if [[ -r ${ARCHINUM_CONFIG}/shellrc ]]; then
+    # shellcheck source=/dev/null
+    . "${ARCHINUM_CONFIG}/shellrc"
+fi

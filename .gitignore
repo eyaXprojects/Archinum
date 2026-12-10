@@ -1,0 +1,8 @@
+dist/
+build/
+*.iso
+*.iso.sha256
+*.log
+.DS_Store
+.idea/
+.vscode/

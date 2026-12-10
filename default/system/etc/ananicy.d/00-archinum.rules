@@ -1,0 +1,27 @@
+// Archinum process priority policy for ananicy-cpp.
+//
+// Interactive compositor, terminal, bar, notification, and audio processes keep
+// a small priority advantage. Browser and compiler helpers are demoted so a
+// background build cannot make typing lag.
+{ "name": "Hyprland", "nice": -5, "ioclass": "best-effort", "ionice": 0, "oom_score_adj": -500 }
+{ "name": "waybar", "nice": -3, "ioclass": "best-effort", "ionice": 0, "oom_score_adj": -300 }
+{ "name": "foot", "nice": -2, "ioclass": "best-effort", "ionice": 0, "oom_score_adj": -300 }
+{ "name": "footclient", "nice": -2, "ioclass": "best-effort", "ionice": 0, "oom_score_adj": -300 }
+{ "name": "mako", "nice": -2, "ioclass": "best-effort", "ionice": 0, "oom_score_adj": -200 }
+{ "name": "fuzzel", "nice": -2, "ioclass": "best-effort", "ionice": 0, "oom_score_adj": -200 }
+{ "name": "hyprlock", "nice": -2, "ioclass": "best-effort", "ionice": 0, "oom_score_adj": -200 }
+{ "name": "pipewire", "nice": -10, "ioclass": "realtime", "ionice": 0, "oom_score_adj": -500 }
+{ "name": "pipewire-pulse", "nice": -10, "ioclass": "realtime", "ionice": 0, "oom_score_adj": -500 }
+{ "name": "wireplumber", "nice": -8, "ioclass": "realtime", "ionice": 0, "oom_score_adj": -400 }
+{ "name": "swaybg", "nice": 0, "ioclass": "best-effort", "ionice": 0 }
+{ "name": "hypridle", "nice": 0, "ioclass": "best-effort", "ionice": 0 }
+{ "name": "nvim", "nice": 0, "ioclass": "best-effort", "ionice": 0, "oom_score_adj": -100 }
+{ "name": "chromium", "nice": 10, "ioclass": "idle", "ionice": 7, "oom_score_adj": 300 }
+{ "name": "chrome", "nice": 10, "ioclass": "idle", "ionice": 7, "oom_score_adj": 300 }
+{ "name": "node", "nice": 10, "ioclass": "idle", "ionice": 7, "oom_score_adj": 200 }
+{ "name": "cc1", "nice": 10, "ioclass": "idle", "ionice": 7 }
+{ "name": "cc1plus", "nice": 10, "ioclass": "idle", "ionice": 7 }
+{ "name": "make", "nice": 5, "ioclass": "best-effort", "ionice": 6 }
+{ "name": "ninja", "nice": 5, "ioclass": "best-effort", "ionice": 6 }
+{ "name": "rustc", "nice": 10, "ioclass": "idle", "ionice": 7 }
+{ "name": "cargo", "nice": 5, "ioclass": "best-effort", "ionice": 6 }

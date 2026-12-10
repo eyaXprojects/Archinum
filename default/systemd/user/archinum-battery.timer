@@ -1,0 +1,11 @@
+[Unit]
+Description=Archinum low battery timer
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=2min
+AccuracySec=30s
+Unit=archinum-battery.service
+
+[Install]
+WantedBy=timers.target
