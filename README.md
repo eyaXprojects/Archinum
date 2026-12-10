@@ -1,4 +1,4 @@
-# [![Typing SVG](https://readme-typing-svg.demolab.com?font=Fira+Code&pause=1000&width=435&lines=Always+stable;Free+of+bloat;Designed+for+low-end;Archinum)](https://git.io/typing-svg)
+# [![Typing SVG](https://readme-typing-svg.demolab.com?font=Fira+Code&size=32&duration=2000&pause=2000&width=435&lines=Always+stable;Free+of+bloat;Designed+for+low-end;Archinum)](https://git.io/typing-svg)
 
 > **Work in Progress:** Archinum is under active development. Core features work, though you may run into occasional bugs while using or testing certain parts of the system.
 
