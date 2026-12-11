@@ -60,6 +60,12 @@ scales up to modern hardware without special cases.
 - **Chromium** — wrapped with VA-API and low-memory flags.
 - **mpv + imv** — video and image viewers.
 
+### Look
+<img width="1366" height="692" alt="Screenshot_20261211_142307" src="https://github.com/user-attachments/assets/25eb44ce-eab6-4b86-82a2-8d29b9e97a9b" />
+<img width="1366" height="692" alt="Screenshot_20261211_141949" src="https://github.com/user-attachments/assets/c11d8519-bd95-4a5b-9fbf-42de63723d4d" />
+<img width="1366" height="691" alt="Screenshot_20261211_141733" src="https://github.com/user-attachments/assets/b9d2165e-8ace-4668-b561-7f8b9ab40111" />
+
+
 ### Developer tooling
 
 `tmux`, `lazygit`, `fzf`, `zoxide`, `ripgrep`, `fd`, `bat`, `eza`, `btop`,
